@@ -341,17 +341,17 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     // Frame alignment note:
     // MATLAB uses p,v in NED world frame, OM in body frame, R as body->world.
     // Use raw PX4 states (world NED, body FRD) provided via setOdometryPX4Raw().
-    const Eigen::Vector3d p_W = position_W_NED_;
-    const Eigen::Vector3d v_W = velocity_W_NED_;
-    const Eigen::Quaterniond q_BW_NED = orientation_B_W_NED_;
-    const Eigen::Matrix3d R_BW_NED = R_B_W_NED_; // body(FRD)->world(NED)
-    const Eigen::Vector3d omega_B_FRD = angular_velocity_B_FRD_;
+    const Eigen::Vector3d p_W = position_W_;
+    const Eigen::Vector3d v_W = velocity_W_;
+    const Eigen::Quaterniond q_BW_ = orientation_B_W_;
+    const Eigen::Matrix3d R_BW_ = R_B_W_; // body(FRD)->world(NED)
+    const Eigen::Vector3d omega_B_ = angular_velocity_B_;
 
     // Local variables matching MATLAB names
     const Eigen::Vector3d p = p_W;
     const Eigen::Vector3d v = v_W;
-    const Eigen::Matrix3d R = R_BW_NED;
-    const Eigen::Vector3d OM = omega_B_FRD;
+    const Eigen::Matrix3d R = R_BW_;
+    const Eigen::Vector3d OM = omega_B_;
 
     // === MATLAB snippet equivalents ===
     // r11 = R(1,1); ... (MATLAB is 1-based; C++ is 0-based)
@@ -365,25 +365,26 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     const double r32 = R(2,1);
     const double r33 = R(2,2);
 
-    // Euler YXZ (theta, phi, psi) like rotm2eul(R,"YXZ"), computed from quaternion.
-    const double qw = q_BW_NED.w();
-    const double qx = q_BW_NED.x();
-    const double qy = q_BW_NED.y();
-    const double qz = q_BW_NED.z();
+    //Euler YXZ (theta, phi, psi) equivalent to rotm2eul(R,"YXZ")
+    // (Use rotation matrix directly, same as MATLAB.)
+    /*const double qw = q_BW_.w();
+    const double qx = q_BW_.x();
+    const double qy = q_BW_.y();
+    const double qz = q_BW_.z();
+    const double m02 = 2.0 * (qx*qz + qw*qy);
+    const double m12 = 2.0 * (qy*qz - qw*qx);
+    const double m22 = 1.0 - 2.0 * (qx*qx + qy*qy);
+    const double m10 = 2.0 * (qx*qy + qw*qz);
+    const double m11 = 1.0 - 2.0 * (qx*qx + qz*qz);
+    const double phi   = std::asin(clampd(-m12, -1.0, 1.0));
+    const double theta = std::atan2(m02, m22);
+    const double psi   = std::atan2(m10, m11);*/
 
-    // Only the needed rotation matrix terms (from quaternion) to match the existing YXZ extraction.
-    const double m02 = 2.0 * (qx * qz + qw * qy);
-    const double m12 = 2.0 * (qy * qz - qw * qx);
-    const double m10 = 2.0 * (qx * qy + qw * qz);
-    const double m11 = 1.0 - 2.0 * (qx * qx + qz * qz);
+    const Eigen::Vector3d eta = rotm2eul_YXZ(R);
+    const double theta = eta(0);
+    const double phi = eta(1);
+    const double psi = eta(2);
 
-    const double sx = -m12;
-    const double phi = std::asin(clampd(sx, -1.0, 1.0));
-    const double cx = std::cos(phi);
-    const double sy = (std::abs(cx) > 1e-6) ? (m02 / cx) : 0.0;
-    const double theta = std::asin(clampd(sy, -1.0, 1.0));
-    const double psi = std::atan2(m10, m11);
-    const Eigen::Vector3d eta(theta, phi, psi);
 
     // Relabeling for Maple
     const double p__1 = p(0);
@@ -405,8 +406,8 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
 
     // Physical parameters from main_quasi.m
     static const double r1 = 5.0;
-    static const double r2 = -3.0;
-    static const double vd = 0.01;
+    static const double r2 = 3.0;
+    static const double vd = 3;
     static const double m = 1.725;
     static const double g = 9.81;
     static const Eigen::Matrix3d J = (Eigen::Matrix3d() << 
@@ -424,10 +425,14 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     // K2 multiplies [h2; h2_dot]
     // K3 multiplies [h3; h3_dot; h3_ddot]
     // K4 multiplies [h4; h4_dot]
-    static const Eigen::Vector4d K1( /*k11*/0.0, /*k12*/0.0, /*k13*/0.0, /*k14*/0.0 );
-    static const Eigen::Vector2d K2( /*k21*/0.0, /*k22*/0.0 );
-    static const Eigen::Vector3d K3( /*k31*/0.0, /*k32*/0.0, /*k33*/0.0 );
-    static const Eigen::Vector2d K4( /*k41*/0.0, /*k42*/0.0 );
+    // Gains from MATLAB place() on integrator chains:
+    // K1 poles: [-1 -2 -1.3 -2.4]
+    // K3 poles: [-1 -2 -1.3]
+    // K2/K4 poles: [-1 -2]
+    static const Eigen::Vector4d K1(6.24, 16.76, 16.22, 6.7);
+    static const Eigen::Vector2d K2(2.0, 3.0);
+    static const Eigen::Vector3d K3(2.6, 5.9, 4.3);
+    static const Eigen::Vector2d K4(2.0, 3.0);
 
     // MATLAB: k__21 = K2(1); k__22 = K2(2);
     const double k__21 = K2(0);
@@ -465,32 +470,60 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     // ======================
     const double h1 = sq(p__1) + sq(p__2) - sq(r1);
     const double h2 = p__3 - r2;
-    const double h3 = -(vd * std::sqrt(sq(p__1) + sq(p__2)) + p__1 * v__2 - p__2 * v__1) * std::pow(sq(p__1) + sq(p__2), -0.5);
-    const double h4 = psi - std::atan2(p__2, p__1);
+    const double p12 = sq(p__1) + sq(p__2);
+    const double h3 = -(p__1 * v__2 - p__2 * v__1) * std::pow(p12, -0.5) - vd;
+    const double h4 = psi;
 
     // 1st time derivative of h
     const double h1__dt = 2.0 * p__1 * v__1 + 2.0 * p__2 * v__2;
     const double h2__dt = v__3;
-    const double h3__dt = -sec_theta * (-std::cos(theta) * (p__1 * v__1 + p__2 * v__2) * (p__1 * v__2 - p__2 * v__1) + (p__1 * tan_phi + p__2 * std::sin(theta)) * (g + k__21 * (p__3 - r2) + k__22 * v__3) * (sq(p__1) + sq(p__2))) * std::pow(sq(p__1) + sq(p__2), -1.5);
-    const double h4__dt = v__1 * p__2 / (sq(p__1) + sq(p__2)) - v__2 * p__1 / (sq(p__1) + sq(p__2)) + std::sin(psi) * tan_phi * Omega__1 + std::cos(psi) * tan_phi * Omega__2 + Omega__3;
+    const double g_term = ((r2 - p__3) * k__21 - k__22 * v__3 + g);
+    const double g_term_no_v = ((r2 - p__3) * k__21 + g);
+    const double gv_term = (-k__22 * v__3 + g);
+    const double h3__dt = std::pow(p12, -1.5) * (
+        p__1 * g_term * p12 * tan_phi * sec_theta +
+        p__2 * g_term * p12 * tan_theta +
+        (v__1 * p__1 + v__2 * p__2) * (p__1 * v__2 - p__2 * v__1)
+    );
+    const double h4__dt = std::sin(psi) * tan_phi * Omega__1 + std::cos(psi) * tan_phi * Omega__2 + Omega__3;
 
     // 2nd time derivative of h1 and h3
-    const double h1__ddt = (2.0 * sq(v__1)) + (2.0 * sq(v__2)) - 2.0 * (g + k__21 * (p__3 - r2) + k__22 * v__3) * (p__1 * tan_theta - p__2 * tan_phi * sec_theta);
+    const double h1__ddt = (2.0 * sq(v__1)) + (2.0 * sq(v__2)) + 2.0 * (p__1 * tan_theta - p__2 * sec_theta * tan_phi) * g_term;
 
-    const double h3__ddt = -std::pow(sec_theta, 2) * (2.0 * (p__1 * v__2 - p__2 * v__1) * (sq(p__2) * (-sq(v__1) / 2.0 + sq(v__2)) + 3.0 * p__1 * p__2 * v__1 * v__2 + (sq(v__1) - sq(v__2) / 2.0) * sq(p__1)) * sq(std::cos(theta)) +
-        ((-v__3 * p__2 * (sq(p__1) + sq(p__2)) * sq(k__22) + ((2.0 * sq(p__1) * v__2 - 3.0 * p__1 * p__2 * v__1 - sq(p__2) * v__2) * v__3 + k__21 * p__2 * (sq(p__1) + sq(p__2)) * (r2 - p__3)) * k__22 + k__21 * p__2 * (sq(p__1) + sq(p__2)) * v__3 + 2.0 * (sq(p__1) * v__2 - 3.0 / 2.0 * p__1 * p__2 * v__1 - sq(p__2) * v__2 / 2.0) * (k__21 * (p__3 - r2) + g)) * std::sin(theta) +
-        (g + k__21 * (p__3 - r2) + k__22 * v__3) * std::pow(sec_phi, 2) * p__1 * Omega__1 * (sq(p__1) + sq(p__2)) * std::cos(psi) -
-        (g + k__21 * (p__3 - r2) + k__22 * v__3) * std::sin(psi) * p__1 * Omega__2 * (sq(p__1) + sq(p__2)) * std::pow(sec_phi, 2) -
-        tan_phi * (v__3 * p__1 * (sq(p__1) + sq(p__2)) * sq(k__22) + ((sq(p__1) * v__1 + 3.0 * p__1 * p__2 * v__2 - 2.0 * sq(p__2) * v__1) * v__3 - k__21 * p__1 * (sq(p__1) + sq(p__2)) * (r2 - p__3)) * k__22 - k__21 * p__1 * (sq(p__1) + sq(p__2)) * v__3 + (sq(p__1) * v__1 + 3.0 * p__1 * p__2 * v__2 - 2.0 * sq(p__2) * v__1) * (k__21 * (p__3 - r2) + g))) * (sq(p__1) + sq(p__2)) * std::cos(theta) +
-        (Omega__1 * std::sin(psi) + Omega__2 * std::cos(psi)) * (g + k__21 * (p__3 - r2) + k__22 * v__3) * sec_phi * (tan_phi * std::sin(theta) * p__1 + p__2) * std::pow(sq(p__1) + sq(p__2), 2)) * std::pow(sq(p__1) + sq(p__2), -2.5);
+    const double h3__ddt = std::pow(sec_theta, 2) * (
+        -2.0 * (p__1 * v__2 - p__2 * v__1) *
+            (sq(p__2) * (-sq(v__1) / 2.0 + sq(v__2)) + 3.0 * p__1 * p__2 * v__1 * v__2 + (sq(v__1) - sq(v__2) / 2.0) * sq(p__1)) *
+            sq(std::cos(theta))
+        + (
+            (v__3 * p__2 * p12 * sq(k__22)
+                + ((-2.0 * sq(p__1) * v__2 + 3.0 * p__1 * p__2 * v__1 + sq(p__2) * v__2) * v__3 - k__21 * p__2 * p12 * (r2 - p__3)) * k__22
+                - k__21 * p__2 * p12 * v__3
+                + 2.0 * (sq(p__1) * v__2 - 3.0 / 2.0 * p__1 * p__2 * v__1 - sq(p__2) * v__2 / 2.0) * g_term_no_v) * std::sin(theta)
+            + Omega__1 * p__1 * std::pow(sec_phi, 2) * p12 * g_term * std::cos(psi)
+            - p__1 * std::sin(psi) * Omega__2 * p12 * g_term * std::pow(sec_phi, 2)
+            - tan_phi * (
+                -v__3 * p__1 * p12 * sq(k__22)
+                + ((-sq(p__1) * v__1 - 3.0 * p__1 * p__2 * v__2 + 2.0 * sq(p__2) * v__1) * v__3 + k__21 * p__1 * p12 * (r2 - p__3)) * k__22
+                + k__21 * p__1 * p12 * v__3
+                + (sq(p__1) * v__1 + 3.0 * p__1 * p__2 * v__2 - 2.0 * sq(p__2) * v__1) * g_term_no_v
+            ) * p12 * std::cos(theta)
+            + (std::cos(psi) * Omega__2 + std::sin(psi) * Omega__1) * sec_phi * std::pow(p12, 2) * (tan_phi * std::sin(theta) * p__1 + p__2) * g_term
+        )
+    ) * std::pow(p12, -2.5);
 
     // 3rd time derivative of h1
-    const double h1__dddt = (2.0 * (Omega__1 * std::sin(psi) + Omega__2 * std::cos(psi)) * p__2 * tan_theta * (g + k__21 * (p__3 - r2) + k__22 * v__3) * tan_phi * sec_phi +
-        2.0 * (std::cos(psi) * Omega__1 - std::sin(psi) * Omega__2) * p__2 * (g + k__21 * (p__3 - r2) + k__22 * v__3) * sq(tan_phi) +
-        ((((2.0 * r2 - 2.0 * p__3) * k__22 + 2.0 * v__3) * p__2 - 6.0 * v__2 * (r2 - p__3)) * k__21 - 2.0 * sq(k__22) * p__2 * v__3 + 6.0 * v__2 * (k__22 * v__3 + g)) * tan_phi +
-        2.0 * (Omega__1 * std::cos(psi) * p__2 - Omega__2 * std::sin(psi) * p__2 + std::sin(theta) * (k__22 * p__1 - (2.0 * v__1))) * (g + k__21 * (p__3 - r2) + k__22 * v__3)) * sec_theta -
-        2.0 * (1.0 + sq(tan_theta)) * (Omega__1 * std::sin(psi) + Omega__2 * std::cos(psi)) * (g + k__21 * (p__3 - r2) + k__22 * v__3) * p__1 * sec_phi -
-        2.0 * tan_theta * ((p__1 * v__3 - v__1 * (r2 - p__3)) * k__21 + g * k__22 * p__1 + v__1 * (k__22 * v__3 + g));
+    const double h1__dddt = (
+        -2.0 * p__2 * (std::cos(psi) * Omega__2 + std::sin(psi) * Omega__1) * tan_phi * tan_theta * g_term * sec_phi
+        - 2.0 * (std::cos(psi) * Omega__1 - std::sin(psi) * Omega__2) * p__2 * g_term * sq(tan_phi)
+        + (
+            ((((2.0 * r2 - 2.0 * p__3) * k__22 + 2.0 * v__3) * p__2 - 6.0 * v__2 * (r2 - p__3)) * k__21
+                - 2.0 * sq(k__22) * p__2 * v__3
+                - 6.0 * v__2 * gv_term) * tan_phi
+            - 2.0 * (Omega__1 * std::cos(psi) * p__2 - Omega__2 * std::sin(psi) * p__2 + std::sin(theta) * (k__22 * p__1 - (2.0 * v__1))) * g_term
+        ) * sec_theta
+        + 2.0 * (std::cos(psi) * Omega__2 + std::sin(psi) * Omega__1) * p__1 * (1.0 + sq(tan_theta)) * g_term * sec_phi
+        + 2.0 * tan_theta * ((-p__1 * v__3 + v__1 * (r2 - p__3)) * k__21 + g * k__22 * p__1 + v__1 * gv_term)
+    );
 
     // Aux inputs
     const double nu__1 = -K1.dot(Eigen::Vector4d(h1, h1__dt, h1__ddt, h1__dddt));
@@ -500,7 +533,7 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
 
     // QSF thrust
     const double denom = (std::cos(theta) * std::cos(phi));
-    const double u__t = m * (g - nu__2) / denom;
+    const double u__t = m * (g + nu__2) / denom;
 
     // ======================
     // tau (MATLAB: neat way)
@@ -522,130 +555,17 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     const double tanth = std::tan(theta);
 
     // b1, b3, b4 (direct translation from MATLAB)
-    const double b1 = 2.0 * (-(k__22 * v__3 + g + k__21 * (p__3 - r2)) * (-p__2 * (2.0 * tan_phi * J__1 * J__2 * std::pow(cospsi * Omega__2 + sinpsi * Omega__1, 2.0) * std::pow(tanth, 2.0)
-        + (Omega__1 * Omega__2 * std::pow(cospsi, 2.0) * tan_phi * J__1 * J__2 + J__1 * (tan_phi * J__2 * (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * sinpsi - Omega__1 * Omega__3 * (J__1 - J__2 - J__3)) * cospsi
-        - sinpsi * (sinpsi * tan_phi * J__1 * Omega__1 + Omega__3 * (J__1 - J__2 + J__3)) * Omega__2 * J__2) * std::sin(phi) * tanth
-        + Omega__3 * (-Omega__2 * J__2 * (J__1 - J__2 + J__3) * cospsi + Omega__1 * sinpsi * J__1 * (J__1 - J__2 - J__3))) * sec_theta
-        + (2.0 * J__1 * J__2 * std::pow(cospsi * Omega__2 + sinpsi * Omega__1, 2.0) * tanth
-        + (Omega__1 * Omega__2 * std::pow(cospsi, 2.0) * tan_phi * J__1 * J__2 + J__1 * (tan_phi * J__2 * (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * sinpsi - Omega__1 * Omega__3 * (J__1 - J__2 - J__3)) * cospsi
-        - sinpsi * (sinpsi * tan_phi * J__1 * Omega__1 + Omega__3 * (J__1 - J__2 + J__3)) * Omega__2 * J__2) * std::cos(phi)) * p__1 * (1.0 + std::pow(tanth, 2.0))) * std::pow(sec_phi, 2.0)
-        - 2.0 * J__1 * ((-costh * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * k__22 * p__1 * std::pow(tanth, 2.0) / 2.0
-        + (-3.0 / 2.0 * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * p__2 * Omega__1 * (std::pow(tan_phi, 2.0) + 2.0 / 3.0) * cospsi
-        + 3.0 / 2.0 * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * p__2 * Omega__2 * (std::pow(tan_phi, 2.0) + 2.0 / 3.0) * sinpsi
-        + ((((p__3 - r2) * k__22 - v__3) * p__2 - 2.0 * v__2 * (p__3 - r2)) * k__21 + v__3 * std::pow(k__22, 2.0) * p__2 - 2.0 * v__2 * (k__22 * v__3 + g)) * tan_phi
-        + (k__22 * v__3 + g + k__21 * (p__3 - r2)) * (v__1 - k__22 * p__1 / 2.0) * sinth) * tanth
-        - costh * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * k__22 * p__1 / 2.0) * sec_theta
-        + ((k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * p__1 * Omega__1 * cospsi / 2.0
-        - (k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * Omega__2 * p__1 * sinpsi / 2.0
-        + (p__1 * v__3 + v__1 * (p__3 - r2)) * k__21 + g * p__1 * k__22 + v__1 * (k__22 * v__3 + g)) * std::pow(tanth, 2.0)
-        + (k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * p__1 * Omega__1 * cospsi / 2.0
-        - (k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * Omega__2 * p__1 * sinpsi / 2.0
-        + (((-p__3 + r2) * k__22 / 2.0 + v__3) * p__1 + 2.0 * v__1 * (p__3 - r2)) * k__21 + k__22 * (-k__22 * v__3 + g) * p__1 / 2.0 + 2.0 * v__1 * (k__22 * v__3 + g)) * J__2 * (cospsi * Omega__2 + sinpsi * Omega__1) * sec_phi
-        + 3.0 * J__1 * (std::pow(k__22 * v__3 + g + k__21 * (p__3 - r2), 2.0) * std::pow(tan_phi, 2.0) * std::pow(sec_theta, 2.0)
-        + (2.0 * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * p__2 * (1.0 + std::pow(tan_phi, 2.0)) * std::pow(Omega__1, 2.0) * std::pow(cospsi, 2.0)
-        + 4.0 * (1.0 + std::pow(tan_phi, 2.0)) * (-(k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * p__2 * Omega__2 * sinpsi
-        + (((-p__3 + r2) * k__22 + v__3) * p__2 / 2.0 + v__2 * (p__3 - r2)) * k__21 - v__3 * std::pow(k__22, 2.0) * p__2 / 2.0 + v__2 * (k__22 * v__3 + g)) * Omega__1 * cospsi
-        + 2.0 * (k__22 * v__3 + g + k__21 * (p__3 - r2)) * tan_phi * p__2 * std::pow(Omega__2, 2.0) * (1.0 + std::pow(tan_phi, 2.0)) * std::pow(sinpsi, 2.0)
-        - 4.0 * ((((-p__3 + r2) * k__22 + v__3) * p__2 / 2.0 + v__2 * (p__3 - r2)) * k__21 - v__3 * std::pow(k__22, 2.0) * p__2 / 2.0 + v__2 * (k__22 * v__3 + g)) * Omega__2 * (1.0 + std::pow(tan_phi, 2.0)) * sinpsi
-        + (-p__2 * (p__3 - r2) * std::pow(k__21, 2.0) + (k__22 * ((p__3 - r2) * k__22 - 2.0 * v__3) * p__2 - 4.0 * v__2 * ((p__3 - r2) * k__22 - v__3)) * k__21
-        - 4.0 * v__3 * std::pow(k__22, 2.0) * (-k__22 * p__2 / 4.0 + v__2)) * tan_phi
-        + (p__1 * (p__3 - r2) * std::pow(k__21, 2.0) + (((-p__3 + r2) * std::pow(k__22, 2.0) + 2.0 * k__22 * v__3 + g) * p__1 + 3.0 * ((p__3 - r2) * k__22 - 2.0 / 3.0 * v__3) * v__1) * k__21
-        + k__22 * (-v__3 * std::pow(k__22, 2.0) * p__1 + v__1 * (3.0 * k__22 * v__3 + g))) * sinth) * sec_theta / 3.0
-        + tanth * (std::pow(k__22 * v__3 + g + k__21 * (p__3 - r2), 2.0) * tanth + (-g * p__1 + ((p__3 - r2) * k__22 - 2.0 * v__3) * v__1) * k__21 / 3.0 - v__1 * k__22 * (-k__22 * v__3 + g) / 3.0)) * J__2) / J__1 / J__2;
+    const double b1 = 2.0*(2.0*J__1*J__2*sec_phi*(Omega__1*sinpsi + Omega__2*cospsi)*(Omega__1*cospsi*p__1*tan_phi*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 - Omega__2*p__1*sinpsi*tan_phi*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 + k__21*(p__1*(k__22*(p__3 - r2)/2.0 - v__3) - 2.0*v__1*(p__3 - r2)) + k__22*p__1*(g + k__22*v__3)/2.0 + sec_theta*(costh*k__22*(-p__1)*std::pow(tanth, 2)*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 - costh*k__22*p__1*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 + tanth*(-3.0*Omega__1*cospsi*p__2*(std::pow(tan_phi, 2) + 2.0/3.0)*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 + 3.0*Omega__2*p__2*sinpsi*(std::pow(tan_phi, 2) + 2.0/3.0)*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 + sinth*(-k__22*p__1/2.0 + v__1)*(g + k__21*(-p__3 + r2) - k__22*v__3) + tan_phi*(k__21*(p__2*(k__22*(-p__3 + r2) + v__3) + 2.0*v__2*(p__3 - r2)) - std::pow(k__22, 2)*p__2*v__3 - 2.0*v__2*(g + (-k__22)*v__3)))) + std::pow(tanth, 2)*(Omega__1*cospsi*p__1*tan_phi*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 - Omega__2*p__1*sinpsi*tan_phi*(g + k__21*(-p__3 + r2) - k__22*v__3)/2.0 + g*k__22*p__1 - k__21*(p__1*v__3 + v__1*(p__3 - r2)) + v__1*(g + (-k__22)*v__3)) + 2.0*v__1*(g + (-k__22)*v__3)) + 3.0*J__1*J__2*(std::pow(sec_theta, 2)*std::pow(tan_phi, 2)*std::pow(g + k__21*(-p__3 + r2) - k__22*v__3, 2) + sec_theta*(-2.0*std::pow(Omega__1, 2)*std::pow(cospsi, 2)*p__2*tan_phi*(std::pow(tan_phi, 2) + 1.0)*(g + k__21*(-p__3 + r2) - k__22*v__3) - 4.0*Omega__1*cospsi*(std::pow(tan_phi, 2) + 1.0)*((-Omega__2)*p__2*sinpsi*tan_phi*(g + k__21*(-p__3 + r2) - k__22*v__3) + k__21*(p__2*(k__22*(p__3 - r2) - v__3)/2.0 - v__2*(p__3 - r2)) + std::pow(k__22, 2)*p__2*v__3/2.0 + v__2*(g + (-k__22)*v__3)) - 2.0*std::pow(Omega__2, 2)*p__2*std::pow(sinpsi, 2)*tan_phi*(std::pow(tan_phi, 2) + 1.0)*(g + k__21*(-p__3 + r2) - k__22*v__3) + 4.0*Omega__2*sinpsi*(std::pow(tan_phi, 2) + 1.0)*(k__21*(p__2*(k__22*(p__3 - r2) - v__3)/2.0 - v__2*(p__3 - r2)) + std::pow(k__22, 2)*p__2*v__3/2.0 + v__2*(g + (-k__22)*v__3)) - sinth*(std::pow(k__21, 2)*(-p__1)*(p__3 - r2) + k__21*(p__1*(g + std::pow(k__22, 2)*(p__3 - r2) - 2.0*k__22*v__3) - 3.0*v__1*(k__22*(p__3 - r2) - 2.0*v__3/3.0)) + k__22*(std::pow(k__22, 2)*p__1*v__3 + v__1*(g - 3.0*k__22*v__3))) + tan_phi*(std::pow(k__21, 2)*(-p__2)*(p__3 - r2) + k__21*(k__22*p__2*(k__22*(p__3 - r2) - 2.0*v__3) - 4.0*v__2*(k__22*(p__3 - r2) - v__3)) - 4.0*std::pow(k__22, 2)*v__3*(k__22*(-p__2)/4.0 + v__2)))/3.0 + tanth*(k__21*(g*p__1 + v__1*(k__22*(p__3 - r2) - 2.0*v__3))/3.0 + k__22*v__1*(g + k__22*v__3)/3.0 + tanth*std::pow(g + k__21*(-p__3 + r2) - k__22*v__3, 2))) + std::pow(sec_phi, 2)*(p__1*(std::pow(tanth, 2) + 1.0)*(2.0*J__1*J__2*tanth*std::pow(Omega__1*sinpsi + Omega__2*cospsi, 2) + std::cos(phi)*(J__1*J__2*Omega__1*Omega__2*std::pow(cospsi, 2)*tan_phi + J__1*cospsi*(J__2*sinpsi*tan_phi*(Omega__1 - Omega__2)*(Omega__1 + Omega__2) - Omega__1*Omega__3*(J__1 - J__2 - J__3)) - J__2*Omega__2*sinpsi*(J__1*Omega__1*sinpsi*tan_phi + Omega__3*(J__1 - J__2 + J__3)))) + p__2*sec_theta*(-2.0*J__1*J__2*tan_phi*std::pow(tanth, 2)*std::pow(Omega__1*sinpsi + Omega__2*cospsi, 2) - Omega__3*(J__1*Omega__1*sinpsi*(J__1 - J__2 - J__3) + J__2*(-Omega__2)*cospsi*(J__1 - J__2 + J__3)) - std::sin(phi)*tanth*(J__1*J__2*Omega__1*Omega__2*std::pow(cospsi, 2)*tan_phi + J__1*cospsi*(J__2*sinpsi*tan_phi*(Omega__1 - Omega__2)*(Omega__1 + Omega__2) - Omega__1*Omega__3*(J__1 - J__2 - J__3)) - J__2*Omega__2*sinpsi*(J__1*Omega__1*sinpsi*tan_phi + Omega__3*(J__1 - J__2 + J__3)))))*(g + k__21*(-p__3 + r2) - k__22*v__3))/(J__1*J__2);
 
-    const double p12 = sq(p__1) + sq(p__2);
-    const double b3 = (2.0 * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * J__1 * std::pow(p12, 3.0) * sec_theta
-        * ((p__1 * (std::pow(sec_theta, 2.0) - 2.0) * (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * sec_phi - 2.0 * Omega__1 * Omega__2 * sec_theta * p__2) * tan_phi
-        - 4.0 * tanth * (Omega__1 * std::pow(sec_phi, 2.0) * p__1 + Omega__2 * sec_phi * sec_theta * p__2 / 4.0 - Omega__1 * p__1 / 2.0) * Omega__2) * sec_phi * J__2 * std::pow(cospsi, 2.0)
-        + (J__1 * (-2.0 * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * (2.0 * (std::pow(sec_theta, 2.0) - 2.0) * Omega__1 * Omega__2 * p__1 * sec_phi + (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * sec_theta * p__2) * p12 * J__2 * sinpsi
-        + tanth * (2.0 * v__3 * Omega__2 * J__2 * p__1 * p12 * std::pow(k__22, 2.0)
-        + (((Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 - 3.0 * v__1 * Omega__2 * J__2) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__2 * J__2 * p__1 * p__2 + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 + v__1 * Omega__2 * J__2) * std::pow(p__1, 2.0)) * v__3
-        + 2.0 * k__21 * Omega__2 * J__2 * p__1 * p12 * (p__3 - r2)) * k__22
-        - 2.0 * k__21 * Omega__2 * J__2 * p__1 * p12 * v__3
-        + ((Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 - 3.0 * v__1 * Omega__2 * J__2) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__2 * J__2 * p__1 * p__2 + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 + v__1 * Omega__2 * J__2) * std::pow(p__1, 2.0)) * (k__21 * p__3 - k__21 * r2 + g))) * tan_phi
-        - 4.0 * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * J__1 * p12 * tanth * (p__1 * (std::pow(Omega__1, 2.0) - std::pow(Omega__2, 2.0)) * std::pow(sec_phi, 2.0)
-        + Omega__1 * Omega__2 * sec_phi * sec_theta * p__2 + p__1 * (-std::pow(Omega__1, 2.0) / 2.0 + std::pow(Omega__2, 2.0) / 2.0)) * J__2 * sinpsi
-        + J__2 * (2.0 * v__3 * Omega__1 * J__1 * p__1 * p12 * std::pow(k__22, 2.0)
-        + (((Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 - 3.0 * v__1 * Omega__1 * J__1) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__1 * J__1 * p__1 * p__2 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 + v__1 * Omega__1 * J__1) * std::pow(p__1, 2.0)) * v__3
-        + 2.0 * k__21 * Omega__1 * J__1 * p__1 * p12 * (p__3 - r2)) * k__22
-        - 2.0 * k__21 * Omega__1 * J__1 * p__1 * p12 * v__3
-        + ((Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 - 3.0 * v__1 * Omega__1 * J__1) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__1 * J__1 * p__1 * p__2 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 + v__1 * Omega__1 * J__1) * std::pow(p__1, 2.0)) * (k__21 * p__3 - k__21 * r2 + g)) * sec_phi
-        + 4.0 * J__1 * sec_theta * (v__3 * Omega__2 * J__2 * p__2 * p12 * std::pow(k__22, 2.0) / 2.0
-        + ((Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * std::pow(p__2, 3.0) / 4.0 + v__2 * Omega__2 * J__2 * std::pow(p__2, 2.0) / 4.0 + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 / 4.0 + v__1 * Omega__2 * J__2) * p__1 * p__2
-        - 3.0 / 4.0 * v__2 * Omega__2 * J__2 * std::pow(p__1, 2.0)) * v__3 + k__21 * Omega__2 * J__2 * p__2 * p12 * (p__3 - r2) / 2.0) * k__22
-        - k__21 * Omega__2 * J__2 * p__2 * p12 * v__3 / 2.0
-        + (k__21 * p__3 - k__21 * r2 + g) * (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * std::pow(p__2, 3.0) / 4.0 + v__2 * Omega__2 * J__2 * std::pow(p__2, 2.0) / 4.0
-        + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 / 4.0 + v__1 * Omega__2 * J__2) * p__1 * p__2 - 3.0 / 4.0 * v__2 * Omega__2 * J__2 * std::pow(p__1, 2.0)))) * std::pow(p12, 2.0) * sec_theta * sec_phi * cospsi
-        - 3.0 * p12 * sec_theta * (-(p12) * tanth * sec_phi
-        * (2.0 * v__3 * Omega__1 * J__1 * p__1 * p12 * std::pow(k__22, 2.0)
-        + (((Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 - 3.0 * v__1 * Omega__1 * J__1) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__1 * J__1 * p__1 * p__2 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 + v__1 * Omega__1 * J__1) * std::pow(p__1, 2.0)) * v__3
-        + 2.0 * k__21 * Omega__1 * J__1 * p__1 * p12 * (p__3 - r2)) * k__22
-        - 2.0 * k__21 * Omega__1 * J__1 * p__1 * p12 * v__3
-        + ((Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 - 3.0 * v__1 * Omega__1 * J__1) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__1 * J__1 * p__1 * p__2 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 + v__1 * Omega__1 * J__1) * std::pow(p__1, 2.0)) * (k__21 * p__3 - k__21 * r2 + g)) * sinpsi / 3.0
-        + J__1 * (2.0 / 3.0 * std::pow(Omega__1, 2.0) * std::pow(sec_phi, 2.0) * p__1 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * std::pow(tanth, 2.0)
-        + (p__1 - p__2) * (p__1 + p__2) * p12 * std::pow(k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g, 2.0) * tanth
-        + 2.0 / 3.0 * std::pow(Omega__2, 2.0) * p__1 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * std::pow(sec_phi, 2.0)
-        - 2.0 / 3.0 * Omega__1 * Omega__2 * sec_theta * p__2 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * sec_phi
-        + v__3 * p__1 * std::pow(p12, 2.0) * std::pow(k__22, 3.0) / 3.0
-        + p12 * ((std::pow(p__1, 2.0) * v__1 + 4.0 * p__1 * p__2 * v__2 - 3.0 * std::pow(p__2, 2.0) * v__1) * v__3 + k__21 * p__1 * p12 * (p__3 - r2)) * std::pow(k__22, 2.0) / 3.0
-        + ((-2.0 / 3.0 * p__1 * std::pow(p12, 2.0) * k__21 - 3.0 * v__1 * v__2 * std::pow(p__2, 3.0) + (-5.0 * std::pow(v__1, 2.0) + 4.0 * std::pow(v__2, 2.0)) * p__1 * std::pow(p__2, 2.0)
-        + 9.0 * v__1 * v__2 * std::pow(p__1, 2.0) * p__2 + std::pow(p__1, 3.0) * (std::pow(v__1, 2.0) - 2.0 * std::pow(v__2, 2.0))) * v__3
-        + k__21 * p12 * (std::pow(p__1, 2.0) * v__1 + 4.0 * p__1 * p__2 * v__2 - 3.0 * std::pow(p__2, 2.0) * v__1) * (p__3 - r2) / 3.0) * k__22
-        - k__21 * p12 * (std::pow(p__1, 2.0) * v__1 + 4.0 * p__1 * p__2 * v__2 - 3.0 * std::pow(p__2, 2.0) * v__1) * v__3 / 3.0
-        + (-p__1 * std::pow(p12, 2.0) * k__21 / 3.0 - 3.0 * v__1 * v__2 * std::pow(p__2, 3.0) + (-5.0 * std::pow(v__1, 2.0) + 4.0 * std::pow(v__2, 2.0)) * p__1 * std::pow(p__2, 2.0)
-        + 9.0 * v__1 * v__2 * std::pow(p__1, 2.0) * p__2 + std::pow(p__1, 3.0) * (std::pow(v__1, 2.0) - 2.0 * std::pow(v__2, 2.0))) * k__21 * p__3
-        - (-p__1 * std::pow(p12, 2.0) * k__21 / 3.0 - 3.0 * v__1 * v__2 * std::pow(p__2, 3.0) + (-5.0 * std::pow(v__1, 2.0) + 4.0 * std::pow(v__2, 2.0)) * p__1 * std::pow(p__2, 2.0)
-        + 9.0 * v__1 * v__2 * std::pow(p__1, 2.0) * p__2 + std::pow(p__1, 3.0) * (std::pow(v__1, 2.0) - 2.0 * std::pow(v__2, 2.0))) * k__21 * r2
-        + g * (-3.0 * v__1 * v__2 * std::pow(p__2, 3.0) + (-5.0 * std::pow(v__1, 2.0) + 4.0 * std::pow(v__2, 2.0)) * p__1 * std::pow(p__2, 2.0)
-        + 9.0 * v__1 * v__2 * std::pow(p__1, 2.0) * p__2 + std::pow(p__1, 3.0) * (std::pow(v__1, 2.0) - 2.0 * std::pow(v__2, 2.0)))) * J__2 * tan_phi
-        - 2.0 * std::pow(Omega__1, 2.0) * std::pow(sec_phi, 2.0) * std::pow(sec_theta, 2.0) * tanth * J__1 * J__2 * p__2 * std::pow(p12, 3.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * std::pow(sinpsi, 2.0)
-        + 4.0 * std::pow(p12, 2.0) * sec_theta * sec_phi * (-J__1 * (2.0 * v__3 * Omega__2 * J__2 * p__1 * p12 * std::pow(k__22, 2.0)
-        + (((Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 - 3.0 * v__1 * Omega__2 * J__2) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__2 * J__2 * p__1 * p__2 + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 + v__1 * Omega__2 * J__2) * std::pow(p__1, 2.0)) * v__3
-        + 2.0 * k__21 * Omega__2 * J__2 * p__1 * p12 * (p__3 - r2)) * k__22
-        - 2.0 * k__21 * Omega__2 * J__2 * p__1 * p12 * v__3
-        + ((Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 - 3.0 * v__1 * Omega__2 * J__2) * std::pow(p__2, 2.0) + 4.0 * v__2 * Omega__2 * J__2 * p__1 * p__2 + (Omega__1 * Omega__3 * (J__1 - J__2 - J__3) * p__1 + v__1 * Omega__2 * J__2) * std::pow(p__1, 2.0)) * (k__21 * p__3 - k__21 * r2 + g)) * sec_phi / 4.0
-        + sec_theta * J__2 * (v__3 * Omega__1 * J__1 * p__2 * p12 * std::pow(k__22, 2.0) / 2.0
-        + ((Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * std::pow(p__2, 3.0) / 4.0 + v__2 * Omega__1 * J__1 * std::pow(p__2, 2.0) / 4.0 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 / 4.0 + v__1 * Omega__1 * J__1) * p__1 * p__2
-        - 3.0 / 4.0 * v__2 * Omega__1 * J__1 * std::pow(p__1, 2.0)) * v__3 + k__21 * Omega__1 * J__1 * p__2 * p12 * (p__3 - r2) / 2.0) * k__22
-        - k__21 * Omega__1 * J__1 * p__2 * p12 * v__3 / 2.0
-        + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * std::pow(p__2, 3.0) / 4.0 + v__2 * Omega__1 * J__1 * std::pow(p__2, 2.0) / 4.0 + (Omega__2 * Omega__3 * (J__1 - J__2 + J__3) * p__1 / 4.0 + v__1 * Omega__1 * J__1) * p__1 * p__2
-        - 3.0 / 4.0 * v__2 * Omega__1 * J__1 * std::pow(p__1, 2.0)) * (k__21 * p__3 - k__21 * r2 + g))) * sinpsi
-        + 3.0 * J__1 * (-4.0 * p12 * (-Omega__1 * Omega__2 * sec_theta * p__1 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * std::pow(sec_phi, 3.0) / 3.0
-        + Omega__1 * Omega__2 * sec_theta * p__1 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g) * sec_phi / 6.0
-        + v__3 * p__2 * std::pow(p12, 2.0) * std::pow(k__22, 3.0) / 12.0
-        + ((-3.0 * v__2 * std::pow(p__1, 2.0) + 4.0 * v__1 * p__1 * p__2 + v__2 * std::pow(p__2, 2.0)) * v__3 + k__21 * p__2 * p12 * (p__3 - r2)) * p12 * std::pow(k__22, 2.0) / 12.0
-        + ((-p__2 * std::pow(p12, 2.0) * k__21 / 6.0 + (-std::pow(v__1, 2.0) / 2.0 + std::pow(v__2, 2.0) / 4.0) * std::pow(p__2, 3.0) + 9.0 / 4.0 * std::pow(p__2, 2.0) * v__1 * p__1 * v__2
-        + std::pow(p__1, 2.0) * (std::pow(v__1, 2.0) - 5.0 / 4.0 * std::pow(v__2, 2.0)) * p__2 - 3.0 / 4.0 * v__1 * std::pow(p__1, 3.0) * v__2) * v__3
-        + (p__3 - r2) * p12 * (v__1 * p__1 * p__2 - 3.0 / 4.0 * v__2 * std::pow(p__1, 2.0) + v__2 * std::pow(p__2, 2.0) / 4.0) * k__21 / 3.0) * k__22
-        - p12 * (v__1 * p__1 * p__2 - 3.0 / 4.0 * v__2 * std::pow(p__1, 2.0) + v__2 * std::pow(p__2, 2.0) / 4.0) * k__21 * v__3 / 3.0
-        + (-p__2 * std::pow(p12, 2.0) * k__21 / 12.0 + (-std::pow(v__1, 2.0) / 2.0 + std::pow(v__2, 2.0) / 4.0) * std::pow(p__2, 3.0) + 9.0 / 4.0 * std::pow(p__2, 2.0) * v__1 * p__1 * v__2
-        + std::pow(p__1, 2.0) * (std::pow(v__1, 2.0) - 5.0 / 4.0 * std::pow(v__2, 2.0)) * p__2 - 3.0 / 4.0 * v__1 * std::pow(p__1, 3.0) * v__2) * k__21 * p__3
-        - (-p__2 * std::pow(p12, 2.0) * k__21 / 12.0 + (-std::pow(v__1, 2.0) / 2.0 + std::pow(v__2, 2.0) / 4.0) * std::pow(p__2, 3.0) + 9.0 / 4.0 * std::pow(p__2, 2.0) * v__1 * p__1 * v__2
-        + std::pow(p__1, 2.0) * (std::pow(v__1, 2.0) - 5.0 / 4.0 * std::pow(v__2, 2.0)) * p__2 - 3.0 / 4.0 * v__1 * std::pow(p__1, 3.0) * v__2) * k__21 * r2
-        + g * ((-std::pow(v__1, 2.0) / 2.0 + std::pow(v__2, 2.0) / 4.0) * std::pow(p__2, 3.0) + 9.0 / 4.0 * std::pow(p__2, 2.0) * v__1 * p__1 * v__2
-        + std::pow(p__1, 2.0) * (std::pow(v__1, 2.0) - 5.0 / 4.0 * std::pow(v__2, 2.0)) * p__2 - 3.0 / 4.0 * v__1 * std::pow(p__1, 3.0) * v__2)) * tanth
-        + std::pow(sec_theta, 2.0) * p__1 * p__2 * std::pow(p12, 2.0) * std::pow(k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g, 2.0) * std::pow(sec_phi, 2.0)
-        - 2.0 * std::pow(sec_theta, 2.0) * p__1 * p__2 * std::pow(p12, 2.0) * std::pow(k__21 * p__3 - k__21 * r2 + k__22 * v__3 + g, 2.0)
-        + std::pow(v__3, 2.0) * p__1 * p__2 * std::pow(p12, 2.0) * std::pow(k__22, 2.0)
-        + 2.0 * v__3 * p__1 * p__2 * std::pow(p12, 2.0) * (k__21 * p__3 - k__21 * r2 + g) * k__22
-        + std::pow(k__21, 2.0) * p__1 * p__2 * std::pow(p12, 2.0) * std::pow(p__3, 2.0)
-        + 2.0 * k__21 * p__1 * p__2 * std::pow(p12, 2.0) * (-k__21 * r2 + g) * p__3
-        + std::pow(k__21, 2.0) * p__1 * p__2 * std::pow(p12, 2.0) * std::pow(r2, 2.0)
-        - 2.0 * g * k__21 * p__1 * p__2 * std::pow(p12, 2.0) * r2
-        + std::pow(g, 2.0) * p__1 * std::pow(p__2, 5.0)
-        + (3.0 * std::pow(v__1, 3.0) * v__2 - 2.0 * v__1 * std::pow(v__2, 3.0)) * std::pow(p__2, 4.0)
-        + 2.0 * (std::pow(g, 2.0) * std::pow(p__1, 2.0) + 3.0 / 2.0 * std::pow(v__1, 4.0) - 15.0 / 2.0 * std::pow(v__2, 2.0) * std::pow(v__1, 2.0) + std::pow(v__2, 4.0)) * p__1 * std::pow(p__2, 3.0)
-        + (-15.0 * std::pow(v__1, 3.0) * v__2 + 15.0 * v__1 * std::pow(v__2, 3.0)) * std::pow(p__2, 2.0) * std::pow(p__1, 2.0)
-        + std::pow(p__1, 3.0) * (std::pow(g, 2.0) * std::pow(p__1, 2.0) - 2.0 * std::pow(v__1, 4.0) + 15.0 * std::pow(v__2, 2.0) * std::pow(v__1, 2.0) - 3.0 * std::pow(v__2, 4.0)) * p__2
-        + (2.0 * std::pow(v__1, 3.0) * v__2 - 3.0 * v__1 * std::pow(v__2, 3.0)) * std::pow(p__1, 4.0)) * J__2))
-        * std::pow(p12, -3.5) / J__1 / J__2;
+    const double b3 = std::pow(p12, -7.0/2.0)*(2.0*J__1*J__2*std::pow(Omega__1, 2)*p__2*std::pow(sec_phi, 2)*std::pow(sec_theta, 2)*std::pow(sinpsi, 2)*tanth*std::pow(p12, 3)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3) - 2.0*J__1*J__2*std::pow(cospsi, 2)*sec_phi*sec_theta*std::pow(p12, 3)*(-4.0*Omega__2*tanth*(Omega__1*p__1*std::pow(sec_phi, 2) - Omega__1*p__1/2.0 + Omega__2*p__2*sec_phi*sec_theta/4.0) + tan_phi*(-2.0*Omega__1*Omega__2*p__2*sec_theta + p__1*sec_phi*(Omega__1 - Omega__2)*(Omega__1 + Omega__2)*(std::pow(sec_theta, 2) - 2.0)))*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3) + 3.0*J__1*J__2*(std::pow(g, 2)*p__1*std::pow(p__2, 5) + 2.0*g*k__21*p__1*p__2*r2*std::pow(p12, 2) + std::pow(k__21, 2)*p__1*p__2*std::pow(p__3, 2)*std::pow(p12, 2) + std::pow(k__21, 2)*p__1*p__2*std::pow(r2, 2)*std::pow(p12, 2) - 2.0*k__21*p__1*p__2*p__3*(g + k__21*r2)*std::pow(p12, 2) + std::pow(k__22, 2)*p__1*p__2*std::pow(v__3, 2)*std::pow(p12, 2) - 2.0*k__22*p__1*p__2*v__3*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2) + std::pow(p__1, 4)*(2.0*std::pow(v__1, 3)*v__2 - 3.0*v__1*std::pow(v__2, 3)) + std::pow(p__1, 3)*p__2*(std::pow(g, 2)*std::pow(p__1, 2) - 2.0*std::pow(v__1, 4) + 15.0*std::pow(v__1, 2)*std::pow(v__2, 2) - 3.0*std::pow(v__2, 4)) + 15.0*std::pow(p__1, 2)*std::pow(p__2, 2)*(v__1*std::pow(v__2, 3) + (-std::pow(v__1, 3))*v__2) + 2.0*p__1*std::pow(p__2, 3)*(std::pow(g, 2)*std::pow(p__1, 2) + 3.0*std::pow(v__1, 4)/2.0 - 15.0*std::pow(v__1, 2)*std::pow(v__2, 2)/2.0 + std::pow(v__2, 4)) + p__1*p__2*std::pow(sec_phi, 2)*std::pow(sec_theta, 2)*std::pow(p12, 2)*std::pow(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3, 2) - 2.0*p__1*p__2*std::pow(sec_theta, 2)*std::pow(p12, 2)*std::pow(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3, 2) + std::pow(p__2, 4)*(3.0*std::pow(v__1, 3)*v__2 - 2.0*v__1*std::pow(v__2, 3)) + 4.0*tanth*(p12)*((-Omega__1)*Omega__2*p__1*std::pow(sec_phi, 3)*sec_theta*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3)/3.0 + Omega__1*Omega__2*p__1*sec_phi*sec_theta*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3)/6.0 + g*(-3.0*std::pow(p__1, 3)*v__1*v__2/4.0 + std::pow(p__1, 2)*p__2*(std::pow(v__1, 2) - 5.0*std::pow(v__2, 2)/4.0) + 9.0*p__1*std::pow(p__2, 2)*v__1*v__2/4.0 + std::pow(p__2, 3)*(-std::pow(v__1, 2) + std::pow(v__2, 2)/2.0)/2.0) - k__21*p__3*(k__21*(-p__2)*std::pow(p12, 2)/12.0 - 3.0*std::pow(p__1, 3)*v__1*v__2/4.0 + std::pow(p__1, 2)*p__2*(std::pow(v__1, 2) - 5.0*std::pow(v__2, 2)/4.0) + 9.0*p__1*std::pow(p__2, 2)*v__1*v__2/4.0 + std::pow(p__2, 3)*(-std::pow(v__1, 2) + std::pow(v__2, 2)/2.0)/2.0) + k__21*r2*(k__21*(-p__2)*std::pow(p12, 2)/12.0 - 3.0*std::pow(p__1, 3)*v__1*v__2/4.0 + std::pow(p__1, 2)*p__2*(std::pow(v__1, 2) - 5.0*std::pow(v__2, 2)/4.0) + 9.0*p__1*std::pow(p__2, 2)*v__1*v__2/4.0 + std::pow(p__2, 3)*(-std::pow(v__1, 2) + std::pow(v__2, 2)/2.0)/2.0) + k__21*v__3*(p12)*(-3.0*std::pow(p__1, 2)*v__2/4.0 + p__1*p__2*v__1 + std::pow(p__2, 2)*v__2/4.0)/3.0 - std::pow(k__22, 3)*p__2*v__3*std::pow(p12, 2)/12.0 - std::pow(k__22, 2)*(p12)*(k__21*p__2*(p12)*(p__3 - r2) + v__3*(-3.0*std::pow(p__1, 2)*v__2 + 4.0*p__1*p__2*v__1 + std::pow(p__2, 2)*v__2))/12.0 + k__22*(-k__21*(p12)*(p__3 - r2)*(-3.0*std::pow(p__1, 2)*v__2/4.0 + p__1*p__2*v__1 + std::pow(p__2, 2)*v__2/4.0)/3.0 + v__3*(k__21*p__2*std::pow(p12, 2)/6.0 + 3.0*std::pow(p__1, 3)*v__1*v__2/4.0 - std::pow(p__1, 2)*p__2*(std::pow(v__1, 2) - 5.0*std::pow(v__2, 2)/4.0) - 9.0*p__1*std::pow(p__2, 2)*v__1*v__2/4.0 + std::pow(p__2, 3)*(std::pow(v__1, 2) - std::pow(v__2, 2)/2.0)/2.0)))) - 3.0*J__2*sec_theta*tan_phi*(p12)*(J__1*(-2.0*std::pow(Omega__1, 2)*p__1*std::pow(sec_phi, 2)*std::pow(tanth, 2)*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3)/3.0 + 2.0*Omega__1*Omega__2*p__2*sec_phi*sec_theta*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3)/3.0 - 2.0*std::pow(Omega__2, 2)*p__1*std::pow(sec_phi, 2)*std::pow(p12, 2)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3)/3.0 - g*(std::pow(p__1, 3)*(std::pow(v__1, 2) - 2.0*std::pow(v__2, 2)) + 9.0*std::pow(p__1, 2)*p__2*v__1*v__2 + p__1*std::pow(p__2, 2)*(-5.0*std::pow(v__1, 2) + 4.0*std::pow(v__2, 2)) - 3.0*std::pow(p__2, 3)*v__1*v__2) + k__21*p__3*(k__21*(-p__1)*std::pow(p12, 2)/3.0 + std::pow(p__1, 3)*(std::pow(v__1, 2) - 2.0*std::pow(v__2, 2)) + 9.0*std::pow(p__1, 2)*p__2*v__1*v__2 + p__1*std::pow(p__2, 2)*(-5.0*std::pow(v__1, 2) + 4.0*std::pow(v__2, 2)) - 3.0*std::pow(p__2, 3)*v__1*v__2) - k__21*r2*(k__21*(-p__1)*std::pow(p12, 2)/3.0 + std::pow(p__1, 3)*(std::pow(v__1, 2) - 2.0*std::pow(v__2, 2)) + 9.0*std::pow(p__1, 2)*p__2*v__1*v__2 + p__1*std::pow(p__2, 2)*(-5.0*std::pow(v__1, 2) + 4.0*std::pow(v__2, 2)) - 3.0*std::pow(p__2, 3)*v__1*v__2) - k__21*v__3*(p12)*(std::pow(p__1, 2)*v__1 + 4.0*p__1*p__2*v__2 - 3.0*std::pow(p__2, 2)*v__1)/3.0 + std::pow(k__22, 3)*p__1*v__3*std::pow(p12, 2)/3.0 + std::pow(k__22, 2)*(p12)*(k__21*p__1*(p12)*(p__3 - r2) + v__3*(std::pow(p__1, 2)*v__1 + 4.0*p__1*p__2*v__2 - 3.0*std::pow(p__2, 2)*v__1))/3.0 + k__22*(k__21*(p12)*(p__3 - r2)*(std::pow(p__1, 2)*v__1 + 4.0*p__1*p__2*v__2 - 3.0*std::pow(p__2, 2)*v__1)/3.0 + v__3*(-2.0*k__21*p__1*std::pow(p12, 2)/3.0 + std::pow(p__1, 3)*(std::pow(v__1, 2) - 2.0*std::pow(v__2, 2)) + 9.0*std::pow(p__1, 2)*p__2*v__1*v__2 + p__1*std::pow(p__2, 2)*(-5.0*std::pow(v__1, 2) + 4.0*std::pow(v__2, 2)) - 3.0*std::pow(p__2, 3)*v__1*v__2)) + tanth*(p__1 - p__2)*(p__1 + p__2)*(p12)*std::pow(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3, 2)) + sec_phi*sinpsi*tanth*(p12)*(2.0*J__1*Omega__1*k__21*p__1*v__3*(p12) - 2.0*J__1*Omega__1*std::pow(k__22, 2)*p__1*v__3*(p12) + k__22*(-2.0*J__1*Omega__1*k__21*p__1*(p12)*(p__3 - r2) + v__3*(-4.0*J__1*Omega__1*p__1*p__2*v__2 - std::pow(p__1, 2)*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)) + std::pow(p__2, 2)*(3.0*J__1*Omega__1*v__1 + (-Omega__2)*Omega__3*p__1*(J__1 - J__2 + J__3)))) + (g + (-k__21)*p__3 + k__21*r2)*(4.0*J__1*Omega__1*p__1*p__2*v__2 + std::pow(p__1, 2)*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)) + std::pow(p__2, 2)*(-3.0*J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3))))/3.0) - cospsi*sec_phi*sec_theta*std::pow(p12, 2)*(-4.0*J__1*J__2*sinpsi*tanth*(p12)*(Omega__1*Omega__2*p__2*sec_phi*sec_theta + p__1*std::pow(sec_phi, 2)*(std::pow(Omega__1, 2) - std::pow(Omega__2, 2)) + p__1*(-std::pow(Omega__1, 2) + std::pow(Omega__2, 2))/2.0)*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3) + 4.0*J__1*sec_theta*(J__2*Omega__2*k__21*p__2*v__3*(p12)/2.0 + J__2*Omega__2*std::pow(k__22, 2)*p__2*(-v__3)*(p12)/2.0 + k__22*(-J__2*Omega__2*k__21*p__2*(p12)*(p__3 - r2)/2.0 + v__3*(3.0*J__2*Omega__2*std::pow(p__1, 2)*v__2/4.0 - J__2*Omega__2*std::pow(p__2, 2)*v__2/4.0 + (-Omega__1)*Omega__3*std::pow(p__2, 3)*(J__1 - J__2 - J__3)/4.0 - p__1*p__2*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)/4.0))) + (g + (-k__21)*p__3 + k__21*r2)*(-3.0*J__2*Omega__2*std::pow(p__1, 2)*v__2/4.0 + J__2*Omega__2*std::pow(p__2, 2)*v__2/4.0 + Omega__1*Omega__3*std::pow(p__2, 3)*(J__1 - J__2 - J__3)/4.0 + p__1*p__2*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)/4.0))) + J__1*tan_phi*(-2.0*J__2*sinpsi*(p12)*(2.0*Omega__1*Omega__2*p__1*sec_phi*(std::pow(sec_theta, 2) - 2.0) + p__2*sec_theta*(Omega__1 - Omega__2)*(Omega__1 + Omega__2))*(g + (-k__21)*p__3 + k__21*r2 - k__22*v__3) + tanth*(2.0*J__2*Omega__2*k__21*p__1*v__3*(p12) - 2.0*J__2*Omega__2*std::pow(k__22, 2)*p__1*v__3*(p12) + k__22*(-2.0*J__2*Omega__2*k__21*p__1*(p12)*(p__3 - r2) + v__3*(-4.0*J__2*Omega__2*p__1*p__2*v__2 - std::pow(p__1, 2)*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)) + std::pow(p__2, 2)*(3.0*J__2*Omega__2*v__1 + (-Omega__1)*Omega__3*p__1*(J__1 - J__2 - J__3)))) + (g + (-k__21)*p__3 + k__21*r2)*(4.0*J__2*Omega__2*p__1*p__2*v__2 + std::pow(p__1, 2)*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)) + std::pow(p__2, 2)*(-3.0*J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3))))) + J__2*sec_phi*(2.0*J__1*Omega__1*k__21*p__1*v__3*(p12) - 2.0*J__1*Omega__1*std::pow(k__22, 2)*p__1*v__3*(p12) + k__22*(-2.0*J__1*Omega__1*k__21*p__1*(p12)*(p__3 - r2) + v__3*(-4.0*J__1*Omega__1*p__1*p__2*v__2 - std::pow(p__1, 2)*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)) + std::pow(p__2, 2)*(3.0*J__1*Omega__1*v__1 + (-Omega__2)*Omega__3*p__1*(J__1 - J__2 + J__3)))) + (g + (-k__21)*p__3 + k__21*r2)*(4.0*J__1*Omega__1*p__1*p__2*v__2 + std::pow(p__1, 2)*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)) + std::pow(p__2, 2)*(-3.0*J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3))))) - 4.0*sec_phi*sec_theta*sinpsi*std::pow(p12, 2)*((-J__1)*sec_phi*(2.0*J__2*Omega__2*k__21*p__1*v__3*(p12) - 2.0*J__2*Omega__2*std::pow(k__22, 2)*p__1*v__3*(p12) + k__22*(-2.0*J__2*Omega__2*k__21*p__1*(p12)*(p__3 - r2) + v__3*(-4.0*J__2*Omega__2*p__1*p__2*v__2 - std::pow(p__1, 2)*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)) + std::pow(p__2, 2)*(3.0*J__2*Omega__2*v__1 + (-Omega__1)*Omega__3*p__1*(J__1 - J__2 - J__3)))) + (g + (-k__21)*p__3 + k__21*r2)*(4.0*J__2*Omega__2*p__1*p__2*v__2 + std::pow(p__1, 2)*(J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3)) + std::pow(p__2, 2)*(-3.0*J__2*Omega__2*v__1 + Omega__1*Omega__3*p__1*(J__1 - J__2 - J__3))))/4.0 + J__2*sec_theta*(J__1*Omega__1*k__21*p__2*v__3*(p12)/2.0 + J__1*Omega__1*std::pow(k__22, 2)*p__2*(-v__3)*(p12)/2.0 + k__22*(-J__1*Omega__1*k__21*p__2*(p12)*(p__3 - r2)/2.0 + v__3*(3.0*J__1*Omega__1*std::pow(p__1, 2)*v__2/4.0 - J__1*Omega__1*std::pow(p__2, 2)*v__2/4.0 + (-Omega__2)*Omega__3*std::pow(p__2, 3)*(J__1 - J__2 + J__3)/4.0 - p__1*p__2*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)/4.0))) + (g + (-k__21)*p__3 + k__21*r2)*(-3.0*J__1*Omega__1*std::pow(p__1, 2)*v__2/4.0 + J__1*Omega__1*std::pow(p__2, 2)*v__2/4.0 + Omega__2*Omega__3*std::pow(p__2, 3)*(J__1 - J__2 + J__3)/4.0 + p__1*p__2*(J__1*Omega__1*v__1 + Omega__2*Omega__3*p__1*(J__1 - J__2 + J__3)/4.0)))))/(J__1*J__2);
 
-    const double b4 = (1.0 / (J__1 * J__2 * J__3)) * (-(2.0 * J__1 * J__2 * J__3 * p__1 * p__2 * std::pow(v__1, 2.0) / std::pow(sq(p__1) + sq(p__2), 2.0))
-        + (2.0 * J__1 * J__2 * J__3 * v__1 * v__2 / std::pow(sq(p__1) + sq(p__2), 2.0) * (std::pow(p__1, 2.0) - std::pow(p__2, 2.0)))
-        + (2.0 * J__1 * J__2 * J__3 * p__1 * p__2 * std::pow(v__2, 2.0) / std::pow(sq(p__1) + sq(p__2), 2.0))
-        + 2.0 * J__1 * J__2 * J__3 * (cospsi * Omega__2 + sinpsi * Omega__1) * (cospsi * Omega__1 - sinpsi * Omega__2) * std::pow(tan_phi, 2.0)
-        + J__3 * Omega__3 * (J__1 * Omega__1 * (-J__1 + J__2 + J__3) * cospsi + J__2 * Omega__2 * (-J__1 + J__2 - J__3) * sinpsi) * tan_phi
-        + J__2 * J__1 * (Omega__1 * Omega__2 * std::pow(cospsi, 2.0) * J__3 + sinpsi * J__3 * (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * cospsi - Omega__1 * Omega__2 * std::pow(sinpsi, 2.0) * J__3 + J__1 * Omega__1 * Omega__2 - J__2 * Omega__1 * Omega__2));
+    const double b4 = (
+        -2.0 * J__1 * J__2 * J__3 * (cospsi * Omega__2 + sinpsi * Omega__1) * (-cospsi * Omega__1 + sinpsi * Omega__2) * std::pow(tan_phi, 2.0)
+        - Omega__3 * (J__1 * Omega__1 * (J__1 - J__2 - J__3) * cospsi + sinpsi * J__2 * Omega__2 * (J__1 - J__2 + J__3)) * J__3 * tan_phi
+        - J__2 * J__1 * (-Omega__1 * Omega__2 * std::pow(cospsi, 2.0) * J__3
+                         - sinpsi * J__3 * (Omega__1 - Omega__2) * (Omega__1 + Omega__2) * cospsi
+                         + Omega__1 * Omega__2 * (std::pow(sinpsi, 2.0) * J__3 - J__1 + J__2))
+    ) / (J__1 * J__2 * J__3);
 
     // Atilde matrix
     const double tmp = dh_2.dot(R.col(2));
@@ -654,10 +574,10 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
     const Eigen::Vector3d R2 = R.col(1);
     const Eigen::Vector3d R3 = R.col(2);
 
-    const double Atilde11 = u__t * (cross_dh12.dot(R1)) / (m * J__1 * tmp);
-    const double Atilde12 = u__t * (cross_dh12.dot(R2)) / (m * J__2 * tmp);
-    const double Atilde21 = u__t * ((dh_2.cross(R1)).dot(rho)) / (m * J__1 * tmp);
-    const double Atilde22 = u__t * ((dh_2.cross(R2)).dot(rho)) / (m * J__2 * tmp);
+    const double Atilde11 = -u__t * (cross_dh12.dot(R1)) / (m * J__1 * tmp);
+    const double Atilde12 = -u__t * (cross_dh12.dot(R2)) / (m * J__2 * tmp);
+    const double Atilde21 = -u__t * ((dh_2.cross(R1)).dot(rho)) / (m * J__1 * tmp);
+    const double Atilde22 = -u__t * ((dh_2.cross(R2)).dot(rho)) / (m * J__2 * tmp);
     const double Atilde31 = sinpsi * tan_phi / J__1;
     const double Atilde32 = cospsi * tan_phi / J__2;
     const double Atilde33 = 1.0 / J__3;
@@ -668,7 +588,7 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
 
     // tau = Atilde \ ([nu__1;nu__3;nu__4] - [b1;b3;b4])
     const Eigen::Vector3d rhs(nu__1 - b1, nu__3 - b3, nu__4 - b4);
-    const Eigen::Vector3d tau_frd = Atilde.fullPivLu().solve(rhs);
+    const Eigen::Vector3d tau= Atilde.fullPivLu().solve(rhs);
 
     // ControllerNode publishes torque after converting FLU->FRD.
     // Since the quasi math is now using FRD body axes, convert back FRD->FLU here
@@ -677,14 +597,14 @@ void controller::calculateQuasiControllerOutput(Eigen::VectorXd *controller_torq
 
     double thrust = u__t;
 
-    *controller_torque_thrust << tau_frd, thrust;
+    *controller_torque_thrust << tau, thrust;
     std::ofstream file("controller_dataQuasi.txt", std::ios::app);
     if (file.is_open()) {
         file << std::fixed << std::setprecision(6);
         file << p__1 << "," << p__2 << "," << p__3 << ","
              << v__1 << "," << v__2 << "," << v__3 << ","
              << theta << "," << phi << "," << psi << ","
-             << thrust << "," << tau_frd.transpose() << "\n";
+             << thrust << "," << tau.transpose() << "\n";
         file.close();
     }
 }

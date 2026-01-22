@@ -60,7 +60,7 @@ private:
 
     //pose_stamped.pose.position.x = 2;//2
     //pose_stamped.pose.position.y = 0;//0
-    pose_stamped.pose.position.x = 5.0;
+    pose_stamped.pose.position.x = 1;
     pose_stamped.pose.position.y = 0;
     pose_stamped.pose.position.z = 3.0;
     pose_stamped.pose.orientation.w = 1.0;
